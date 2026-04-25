@@ -1,0 +1,84 @@
+{
+  "Comment": "Sales ingestion pipeline with SNS alerts",
+  "StartAt": "ValidateFile",
+  "States": {
+    "ValidateFile": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "OutputPath": "$.Payload",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-west-1:603601475895:function:validate_file_lambda",
+        "Payload.$": "$"
+      },
+      "Next": "IsValid"
+    },
+    "IsValid": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.is_valid",
+          "BooleanEquals": true,
+          "Next": "RunGlueJob"
+        }
+      ],
+      "Default": "HandleError"
+    },
+    "HandleError": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "OutputPath": "$.Payload",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-west-1:603601475895:function:handle_error_lambda",
+        "Payload.$": "$"
+      },
+      "Next": "NotifyFailure"
+    },
+    "RunGlueJob": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "glue_sales_etl_job",
+        "Arguments": {
+          "--SOURCE_BUCKET.$": "$.bucket",
+          "--SOURCE_KEY.$": "$.key",
+          "--TARGET_PREFIX": "curated/sales/"
+        }
+      },
+      "ResultPath": "$.glueResult",
+      "Next": "PostProcess"
+    },
+    "PostProcess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "OutputPath": "$.Payload",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-west-1:603601475895:function:postprocess_lambda",
+        "Payload": {
+          "bucket.$": "$.bucket",
+          "key.$": "$.key"
+        }
+      },
+      "Next": "NotifySuccess"
+    },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-west-1:603601475895:Notification_Topic",
+        "Message.$": "States.Format('Sales pipeline FAILED for file s3://{}/{}. Reason: {}', $.bucket, $.error_key, $.reason)",
+        "Subject": "Sales Pipeline Failure"
+      },
+      "End": true
+    },
+    "NotifySuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-west-1:603601475895:Notification_Topic",
+        "Message.$": "States.Format('Sales pipeline SUCCEEDED for file s3://{}/{}', $.bucket, $.archive_key)",
+        "Subject": "Sales Pipeline Success"
+      },
+      "End": true
+    }
+  }
+}
